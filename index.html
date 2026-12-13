@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>火箭軌道力學 · Hohmann 轉移挑戰</title>
+<meta name="description" content="Hohmann 轉移模擬與挑戰：vis-viva 方程計算 delta-v、轉移橢圓動畫、預算內抵達目標軌道計分，以及重力助推（gravity assist）概念演示。簡化二體模型。">
+<style>
+*{box-sizing:border-box}
+:root{--bg:#070510;--panel:#14102a;--panel2:#1c1740;--line:#342a6b;--text:#f0ecff;--muted:#b3a8dd;--orange:#ff9f43;--violet:#9d7bff;--green:#4ade80;--red:#ff6b6b}
+body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:radial-gradient(1000px 520px at 85% -10%,#2a1e63 0%,var(--bg) 55%);color:var(--text);line-height:1.55}
+header{padding:2rem 1rem 1rem;max-width:1080px;margin:auto}
+h1{margin:.1em 0;font-size:clamp(1.7rem,5vw,2.6rem)}
+.sub{color:var(--muted);max-width:47em}
+.badge{display:inline-block;padding:.15em .7em;border:1px solid var(--orange);color:var(--orange);border-radius:999px;font-size:.82rem}
+main{max-width:1080px;margin:auto;padding:0 1rem 2rem;display:grid;gap:1rem}
+.grid{display:grid;grid-template-columns:1fr;gap:1rem}
+@media(min-width:880px){.grid{grid-template-columns:1fr 370px}}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:1rem 1.1rem;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.card h2{margin:.1em 0 .6em;font-size:1.1rem}
+.ctl{margin:.9rem 0}
+.ctl label{display:flex;justify-content:space-between;gap:.5rem;font-size:.95rem}
+.ctl output{font-variant-numeric:tabular-nums;color:var(--orange);font-weight:700;white-space:nowrap}
+.ctl small{color:var(--muted);display:block}
+input[type=range]{width:100%;accent-color:var(--orange);height:2rem}
+.row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+button{background:#241b52;color:var(--text);border:1px solid var(--line);border-radius:999px;padding:.5em 1em;cursor:pointer;font-size:.95rem}
+button:hover,button:focus-visible{border-color:var(--orange);outline:none}
+button.active{background:var(--orange);color:#2b1500;border-color:var(--orange);font-weight:700}
+canvas{width:100%;height:auto;display:block;background:radial-gradient(600px 340px at 50% 45%,#171038,#070510);border:1px solid var(--line);border-radius:12px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.6rem}
+.stat{background:rgba(0,0,0,.28);border:1px solid var(--line);border-radius:12px;padding:.6rem .7rem}
+.stat .v{font-size:1.22rem;font-weight:750;font-variant-numeric:tabular-nums}
+.stat .l{color:var(--muted);font-size:.82rem}
+.eq{font-family:ui-monospace,Menlo,monospace;background:rgba(0,0,0,.32);border-radius:10px;padding:.7rem .9rem;overflow-x:auto;white-space:nowrap;font-size:.92rem}
+#missionBox{background:rgba(255,159,67,.1);border:1px dashed var(--orange);border-radius:12px;padding:.8rem .9rem}
+#scoreBox{font-size:1.05rem}
+.tabs{display:flex;gap:.5rem;flex-wrap:wrap}
+footer{max-width:1080px;margin:auto;padding:0 1rem 2.5rem;color:var(--muted);font-size:.88rem}
+</style>
+</head>
+<body>
+<header>
+<span class="badge">簡化二體模型 · 教學模擬</span>
+<h1>🚀 火箭軌道力學</h1>
+<p class="sub">從低地球軌道（LEO）到地球同步軌道（GEO）不需要「一直往上飛」——只要兩次點火：一次進入轉移橢圓、一次在遠地點圓化。這就是 Hohmann 轉移。先用自由模式算 delta-v，再挑戰在預算內親手配出兩次點火。</p>
+</header>
+<main>
+<div class="tabs" role="group" aria-label="模式">
+<button type="button" id="modeFree" class="active">🧮 自由計算</button>
+<button type="button" id="modeChallenge">🏆 挑戰模式</button>
+</div>
+
+<div class="grid">
+<section class="card" aria-label="軌道動畫">
+<h2>🛰️ 軌道俯視圖（地球在焦點）</h2>
+<canvas id="viz" width="880" height="640" aria-label="Hohmann 轉移軌道動畫"></canvas>
+<div class="row" style="margin-top:.6rem">
+<button type="button" id="launchBtn">🔥 執行轉移</button>
+<button type="button" id="pauseBtn">⏸ 暫停</button>
+<button type="button" id="speedBtn">速度 ×1</button>
+<button type="button" id="resetBtn">↺ 重置</button>
+</div>
+<p style="color:var(--muted);font-size:.9rem">藍色 = 起始圓軌道、綠色 = 目標圓軌道、橘色虛線 = 轉移橢圓。地球大小已誇張（非比例），軌道半徑為線性比例。飛船在近地點最快、遠地點最慢（克卜勒第二定律，動畫以真實克卜勒方程推進）。</p>
+<div class="stats">
+<div class="stat"><div class="v" id="statDv1">—</div><div class="l">第一次點火 Δv₁</div></div>
+<div class="stat"><div class="v" id="statDv2">—</div><div class="l">第二次點火 Δv₂</div></div>
+<div class="stat"><div class="v" id="statDvTotal">—</div><div class="l">總 Δv</div></div>
+<div class="stat"><div class="v" id="statTime">—</div><div class="l">轉移時間（半個橢圓週期）</div></div>
+<div class="stat"><div class="v" id="statV1">—</div><div class="l">起始圓軌道速度</div></div>
+<div class="stat"><div class="v" id="statV2">—</div><div class="l">目標圓軌道速度</div></div>
+</div>
+</section>
+
+<section class="card" aria-label="控制面板">
+<div id="freePanel">
+<h2>🎛️ 軌道設定</h2>
+<div class="ctl">
+<label for="startAltRange">起始軌道高度 <output id="startAltOut"></output></label>
+<input type="range" id="startAltRange" min="300" max="2000" step="10">
+<small>國際太空站約 400 km。圓軌道速度約 7.7 km/s。</small>
+</div>
+<div class="ctl">
+<label for="targetAltRange">目標軌道高度 <output id="targetAltOut"></output></label>
+<input type="range" id="targetAltRange" min="500" max="40000" step="50">
+<small>GPS 約 20,200 km、地球同步 GEO 35,786 km。軌道越高，圓軌道速度越慢。</small>
+</div>
+<div class="row" id="orbitPresets"></div>
+<p class="eq">v = √( μ (2/r − 1/a) )</p>
+<p style="color:var(--muted);font-size:.92rem">vis-viva 方程：μ = 398,600 km³/s²（地球重力參數），r 是目前距地心距離，a 是軌道半長軸。LEO→GEO 總 Δv 約 3.9 km/s（不含軌道傾角改變；真實 GEO 任務還要改傾角，更貴）。</p>
+</div>
+
+<div id="challengePanel" hidden>
+<h2>🏆 挑戰任務</h2>
+<div id="missionBox"></div>
+<div class="ctl">
+<label for="burn1Range">第一次點火 Δv₁ <output id="burn1Out"></output></label>
+<input type="range" id="burn1Range" min="0" max="3.5" step="0.01">
+<small>在起始軌道加速，抬升遠地點。太少到不了、太多會衝過頭甚至逃逸。</small>
+</div>
+<div class="ctl">
+<label for="burn2Range">第二次點火 Δv₂ <output id="burn2Out"></output></label>
+<input type="range" id="burn2Range" min="0" max="3.5" step="0.01">
+<small>在遠地點加速圓化。太少會變成橢圓軌道掉回來。</small>
+</div>
+<div class="row">
+<button type="button" id="newMissionBtn">🎲 新任務</button>
+<button type="button" id="hintBtn">💡 電腦建議（扣分）</button>
+</div>
+<p id="scoreBox" style="margin-top:.8rem">配好兩次點火後按「執行轉移」，飛船抵達遠地點圓化後結算分數。</p>
+</div>
+</section>
+</div>
+
+<section class="card" aria-label="重力助推演示">
+<h2>🪐 重力助推（Gravity Assist）概念演示</h2>
+<div class="grid">
+<div>
+<canvas id="assistViz" width="640" height="460" aria-label="行星飛掠軌跡彎曲示意"></canvas>
+<p style="color:var(--muted);font-size:.9rem">以木星飛掠為例（patched-conic 簡化）：相對木星，飛船進出速度大小相同、只是方向被引力彎折；但木星本身繞太陽移動，於是相對太陽的速度可以增減——免費的 Δv，代價是木星損失微不足道的動量。</p>
+</div>
+<div>
+<div class="ctl">
+<label for="vinfRange">相對行星的接近速度 v∞ <output id="vinfOut"></output></label>
+<input type="range" id="vinfRange" min="3" max="20" step="0.5">
+</div>
+<div class="ctl">
+<label for="periRange">近心點距離（距木星中心） <output id="periOut"></output></label>
+<input type="range" id="periRange" min="80000" max="2000000" step="10000">
+<small>木星半徑約 69,911 km；越靠近彎折角越大，但要避開輻射帶與大氣。</small>
+</div>
+<div class="ctl">
+<label for="alignRange">幾何對齊係數 <output id="alignOut"></output></label>
+<input type="range" id="alignRange" min="-1" max="1" step="0.05">
+<small>+1：從行星後方掠過（加速）；−1：從前方掠過（減速，如前往內太陽系）。</small>
+</div>
+<div class="stats">
+<div class="stat"><div class="v" id="statBend">—</div><div class="l">軌跡彎折角 δ</div></div>
+<div class="stat"><div class="v" id="statAssistDv">—</div><div class="l">相對太陽的速度變化（近似）</div></div>
+</div>
+<p class="eq">δ = 2·asin( 1 / (1 + r_p·v∞²/μ) )</p>
+</div>
+</div>
+</section>
+</main>
+<footer>
+<p>⚠️ <b>免責聲明</b>：本頁為簡化二體（two-body）教學模型：假設地球為質點、點火瞬間完成、軌道共平面，忽略大氣阻力、地球扁率（J2）、第三體引力、軌道傾角改變與有限推力損失。<b>不可用於真實任務規劃</b>。重力助推採 patched-conic 近似與簡化幾何係數，數字僅供概念理解。</p>
+</footer>
+
+<script>
+'use strict';
+var MU = 398600.4418; /* km^3/s^2 */
+var R_EARTH = 6371;   /* km */
+var MU_JUPITER = 126686534, R_JUPITER = 69911, V_JUPITER = 13.1; /* km/s 繞日 */
+
+function circularVelocity(r){ return Math.sqrt(MU / r); }
+function visViva(r, a){ return Math.sqrt(MU * (2 / r - 1 / a)); }
+function orbitalPeriodH(a){ return 2 * Math.PI * Math.sqrt(Math.pow(a, 3) / MU) / 3600; }
+
+function hohmann(r1, r2){
+  var a = (r1 + r2) / 2;
+  var e = Math.abs(r2 - r1) / (r1 + r2);
+  var vCirc1 = circularVelocity(r1), vCirc2 = circularVelocity(r2);
+  var vTrans1 = visViva(r1, a), vTrans2 = visViva(r2, a);
+  var dv1 = vTrans1 - vCirc1;   /* 有號：外移為正、內移為負 */
+  var dv2 = vCirc2 - vTrans2;
+  return {
+    r1: r1, r2: r2, aTransfer: a, eccentricity: e,
+    vCirc1: vCirc1, vCirc2: vCirc2, vTrans1: vTrans1, vTrans2: vTrans2,
+    dv1: dv1, dv2: dv2,
+    dvTotal: Math.abs(dv1) + Math.abs(dv2),
+    transferTimeH: orbitalPeriodH(a) / 2
+  };
+}
+
+function burnOutcome(r1, dv1, dv2){
+  /* 第一次點火在近地點（外移任務 dv1>=0），第二次在遠地點 */
+  var v1 = circularVelocity(r1) + dv1;
+  var vEsc = Math.sqrt(2) * circularVelocity(r1);
+  if (v1 >= vEsc) return {escape: true, r1: r1, dvUsed: dv1 + dv2};
+  var a1 = 1 / (2 / r1 - v1 * v1 / MU);
+  var rApo = 2 * a1 - r1;
+  var h1 = r1 * v1;
+  var vApo = h1 / rApo;
+  var v2 = vApo + dv2;
+  if (v2 >= Math.sqrt(2 * MU / rApo)) return {escape: true, r1: r1, rApo: rApo, dvUsed: dv1 + dv2};
+  var energy = v2 * v2 / 2 - MU / rApo;
+  var a2 = -MU / (2 * energy);
+  var h2 = rApo * v2;
+  var e2 = Math.sqrt(Math.max(0, 1 + 2 * energy * h2 * h2 / (MU * MU)));
+  return {
+    escape: false, r1: r1, rApo: rApo, vApo: vApo,
+    aFinal: a2, eFinal: e2,
+    rPeriFinal: a2 * (1 - e2), rApoFinal: a2 * (1 + e2),
+    dvUsed: dv1 + dv2
+  };
+}
+
+function scoreAttempt(o){
+  /* o: {targetR, rPeriFinal, rApoFinal, dvUsed, budget, escape, hintUsed} */
+  if (o.escape) return {score: 0, grade: '💨 逃逸！飛船離開地球了', relErr: Infinity};
+  var relErr = (Math.abs(o.rPeriFinal - o.targetR) + Math.abs(o.rApoFinal - o.targetR)) / (2 * o.targetR);
+  var accuracy = 700 * Math.exp(-12 * relErr);
+  var efficiency = 0, over = o.dvUsed > o.budget;
+  if (!over) efficiency = 300 * Math.max(0, 1 - o.dvUsed / (o.budget * 1.5));
+  var score = accuracy + efficiency;
+  if (over) score *= 0.5;
+  if (o.hintUsed) score *= 0.7;
+  score = Math.round(Math.max(0, Math.min(1000, score)));
+  var grade = score >= 850 ? '🌟 完美入軌！' : score >= 650 ? '✅ 成功入軌' :
+              score >= 400 ? '🛰️ 勉強可用，軌道偏橢圓' : score >= 150 ? '⚠️ 偏離目標很多' : '❌ 任務失敗';
+  if (over) grade += '（超出 Δv 預算，分數減半）';
+  return {score: score, grade: grade, relErr: relErr, overBudget: over};
+}
+
+function gravityAssist(o){
+  /* o: {vinf, periapsisKm, alignment, mu} patched-conic */
+  var mu = o.mu || MU_JUPITER;
+  var bendRad = 2 * Math.asin(1 / (1 + o.periapsisKm * o.vinf * o.vinf / mu));
+  var dvHelio = 2 * o.vinf * Math.sin(bendRad / 2) * o.alignment;
+  return {bendDeg: bendRad * 180 / Math.PI, bendRad: bendRad, dvHelio: dvHelio};
+}
+
+function transferPosition(r1, r2, frac){
+  /* 克卜勒方程：frac 0..1 為半個橢圓；回傳距地心座標 (km)，起始點在 +x 軸 */
+  var a = (r1 + r2) / 2;
+  var e = Math.abs(r2 - r1) / (r1 + r2);
+  var outward = r2 >= r1;
+  var M = (outward ? 0 : Math.PI) + Math.PI * frac;
+  var E = M;
+  for (var i = 0; i < 12; i++) E = E - (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+  var b = a * Math.sqrt(1 - e * e);
+  /* 焦點在原點；外移近地點在 +x：x=a(cosE-e)；內移遠地點在 +x：x=-a(cosE-e) */
+  var x = outward ? a * (Math.cos(E) - e) : -a * (Math.cos(E) - e);
+  var y = b * Math.sin(E) * (outward ? 1 : -1);
+  /* 內移：E 從 π 到 2π，sin 為負，取負使 y>=0（逆時針） */
+  var r = Math.sqrt(x * x + y * y);
+  return {x: x, y: y, r: r, eccentricAnomaly: E};
+}
+
+var ORBIT_PRESETS = [
+  {label:'ISS→GEO', startAlt:400, targetAlt:35786},
+  {label:'ISS→GPS', startAlt:400, targetAlt:20200},
+  {label:'LEO→LEO 提升', startAlt:350, targetAlt:1200},
+  {label:'GEO→LEO 返回', startAlt:2000, targetAlt:500}
+];
+
+var state = {
+  mode:'free', startAlt:400, targetAlt:35786,
+  burn1:0, burn2:0, progress:0, playing:false, speed:1,
+  mission:null, hintUsed:false, lastScore:null,
+  assist:{vinf:10, periapsisKm:300000, alignment:1}, assistT:0
+};
+var $ = function(id){ return document.getElementById(id); };
+var ctxCache = {};
+function ctxOf(id){
+  if (id in ctxCache) return ctxCache[id];
+  var cv = $(id), ctx = null;
+  try { ctx = cv && cv.getContext ? cv.getContext('2d') : null; } catch(e){ ctx = null; }
+  ctxCache[id] = ctx;
+  return ctx;
+}
+function currentRadii(){
+  if (state.mode === 'challenge' && state.mission)
+    return {r1: R_EARTH + state.mission.startAlt, r2: R_EARTH + state.mission.targetAlt};
+  return {r1: R_EARTH + state.startAlt, r2: R_EARTH + state.targetAlt};
+}
+function animTargetRadius(){
+  /* 挑戰模式動畫飛向實際遠地點；自由模式飛向目標 */
+  var rr = currentRadii();
+  if (state.mode === 'challenge'){
+    var out = burnOutcome(rr.r1, state.burn1, state.burn2);
+    if (out.escape) return rr.r1 * 2.2;
+    return Math.max(out.rApo, rr.r1 * 1.01);
+  }
+  return rr.r2;
+}
+
+function drawViz(){
+  var ctx = ctxOf('viz'); if (!ctx) return;
+  var cv = $('viz'), W = cv.width, H = cv.height, cx = W/2, cy = H/2;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,255,255,.6)';
+  for (var i = 0; i < 110; i++) ctx.fillRect((i*211.3)%W, (i*131.7)%H, i%6===0?2:1, i%6===0?2:1);
+  var rr = currentRadii(), rAnim = animTargetRadius();
+  var rMax = Math.max(rr.r1, rr.r2, rAnim) * 1.12;
+  var scale = (Math.min(W, H)/2 - 24) / rMax;
+  function circle(r, color, dash){
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash(dash || []);
+    ctx.beginPath(); ctx.arc(cx, cy, r * scale, 0, 2*Math.PI); ctx.stroke(); ctx.setLineDash([]);
+  }
+  circle(rr.r1, 'rgba(96,165,250,.9)');
+  circle(rr.r2, 'rgba(74,222,128,.9)');
+  /* 轉移橢圓 */
+  ctx.strokeStyle = 'rgba(255,159,67,.95)'; ctx.lineWidth = 2.5; ctx.setLineDash([8,6]);
+  ctx.beginPath();
+  for (var k = 0; k <= 120; k++){
+    var pos = transferPosition(rr.r1, rAnim, k / 120);
+    var x = cx + pos.x * scale, y = cy - pos.y * scale;
+    k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  }
+  ctx.stroke(); ctx.setLineDash([]);
+  /* 地球（誇張） */
+  var eR = Math.max(20, R_EARTH * scale);
+  var eg = ctx.createRadialGradient(cx-eR*.3, cy-eR*.3, eR*.15, cx, cy, eR);
+  eg.addColorStop(0, '#7cc4ff'); eg.addColorStop(0.7, '#2b6cb0'); eg.addColorStop(1, '#1a365d');
+  ctx.fillStyle = eg;
+  ctx.beginPath(); ctx.arc(cx, cy, eR, 0, 2*Math.PI); ctx.fill();
+  ctx.fillStyle = 'rgba(94,199,120,.85)';
+  ctx.beginPath(); ctx.arc(cx - eR*.3, cy - eR*.2, eR*.34, 0, 2*Math.PI); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx + eR*.35, cy + eR*.3, eR*.26, 0, 2*Math.PI); ctx.fill();
+  /* 飛船 */
+  var ship = transferPosition(rr.r1, rAnim, state.progress);
+  var sx = cx + ship.x * scale, sy = cy - ship.y * scale;
+  ctx.save(); ctx.translate(sx, sy);
+  ctx.font = '26px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('🛰️', 0, 0); ctx.restore();
+  /* 標籤 */
+  ctx.font = '14px system-ui'; ctx.textAlign = 'left';
+  ctx.fillStyle = '#60a5fa'; ctx.fillText('起始軌道 ' + Math.round(rr.r1 - R_EARTH).toLocaleString('en-US') + ' km', 14, 24);
+  ctx.fillStyle = '#4ade80'; ctx.fillText('目標軌道 ' + Math.round(rr.r2 - R_EARTH).toLocaleString('en-US') + ' km', 14, 46);
+  ctx.fillStyle = '#ff9f43';
+  ctx.fillText(state.mode === 'challenge' ? '你的轉移橢圓' : 'Hohmann 轉移橢圓', 14, 68);
+  ctx.fillStyle = '#b3a8dd';
+  ctx.fillText('飛船高度 ≈ ' + Math.max(0, Math.round(ship.r - R_EARTH)).toLocaleString('en-US') + ' km', 14, H - 16);
+}
+
+function drawAssist(){
+  var ctx = ctxOf('assistViz'); if (!ctx) return;
+  var cv = $('assistViz'), W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,255,255,.55)';
+  for (var i = 0; i < 70; i++) ctx.fillRect((i*167.3)%W, (i*113.9)%H, 1, 1);
+  var res = gravityAssist(state.assist);
+  var px = W * 0.46, py = H * 0.52;
+  /* 行星速度方向箭頭（向上） */
+  ctx.strokeStyle = 'rgba(157,123,255,.9)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(px + 86, py + 60); ctx.lineTo(px + 86, py - 70); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(px + 86, py - 84); ctx.lineTo(px + 76, py - 62); ctx.lineTo(px + 96, py - 62); ctx.closePath();
+  ctx.fillStyle = '#9d7bff'; ctx.fill();
+  ctx.font = '14px system-ui'; ctx.fillText('木星繞日速度', px + 100, py);
+  /* 木星 */
+  var jR = 44;
+  var jg = ctx.createRadialGradient(px-14, py-14, 8, px, py, jR);
+  jg.addColorStop(0, '#f3d9b0'); jg.addColorStop(0.6, '#d9a05b'); jg.addColorStop(1, '#9c6224');
+  ctx.fillStyle = jg;
+  ctx.beginPath(); ctx.arc(px, py, jR, 0, 2*Math.PI); ctx.fill();
+  ctx.fillStyle = 'rgba(199,84,52,.85)';
+  ctx.beginPath(); ctx.ellipse(px + 14, py + 14, 15, 9, 0, 0, 2*Math.PI); ctx.fill();
+  ctx.strokeStyle = 'rgba(243,217,176,.5)'; ctx.lineWidth = 5;
+  [-22, -6, 24].forEach(function(dy){
+    ctx.beginPath(); ctx.moveTo(px - jR + 4, py + dy); ctx.lineTo(px + jR - 4, py + dy); ctx.stroke();
+  });
+  /* 軌跡：入射漸近線（由左）→ 彎折 → 出射方向旋轉 bend 角（對齊正值朝行星速度方向彎） */
+  var bend = res.bendRad * (state.assist.alignment >= 0 ? 1 : -1);
+  var inX = 24, inY = py + 92;
+  var periX = px - 6, periY = py + jR + 26;
+  var outDir = Math.atan2(-(periY - inY), periX - inX); /* 入射方向（螢幕座標） */
+  var outAngle = outDir - bend;
+  var outX = periX + Math.cos(outAngle) * 300, outY = periY + Math.sin(outAngle) * 300;
+  ctx.strokeStyle = '#ff9f43'; ctx.lineWidth = 3; ctx.setLineDash([7,5]);
+  ctx.beginPath(); ctx.moveTo(inX, inY);
+  ctx.quadraticCurveTo(periX - 40, periY + 6, periX, periY);
+  ctx.quadraticCurveTo(periX + Math.cos(outAngle) * 90, periY + Math.sin(outAngle) * 90, outX, outY);
+  ctx.stroke(); ctx.setLineDash([]);
+  /* 飛船動畫點（沿二次貝茲近似） */
+  var t = state.assistT % 1;
+  var bx, by;
+  if (t < 0.5){
+    var u = t * 2;
+    bx = (1-u)*(1-u)*inX + 2*(1-u)*u*(periX-40) + u*u*periX;
+    by = (1-u)*(1-u)*inY + 2*(1-u)*u*(periY+6) + u*u*periY;
+  } else {
+    var u2 = (t - 0.5) * 2;
+    var cxp = periX + Math.cos(outAngle) * 90, cyp = periY + Math.sin(outAngle) * 90;
+    bx = (1-u2)*(1-u2)*periX + 2*(1-u2)*u2*cxp + u2*u2*outX;
+    by = (1-u2)*(1-u2)*periY + 2*(1-u2)*u2*cyp + u2*u2*outY;
+  }
+  ctx.font = '22px system-ui'; ctx.textAlign = 'center';
+  ctx.fillText('🛰️', bx, by);
+  ctx.textAlign = 'left'; ctx.fillStyle = '#b3a8dd'; ctx.font = '13px system-ui';
+  ctx.fillText('彎折角 δ ≈ ' + res.bendDeg.toFixed(1) + '°（示意圖非比例）', 14, H - 14);
+}
+
+function fmt(n, d){ return n.toFixed(d); }
+function render(){
+  var rr = currentRadii(), h = hohmann(rr.r1, rr.r2);
+  $('startAltOut').textContent = state.startAlt.toLocaleString('en-US') + ' km';
+  $('targetAltOut').textContent = state.targetAlt.toLocaleString('en-US') + ' km';
+  $('burn1Out').textContent = fmt(state.burn1, 2) + ' km/s';
+  $('burn2Out').textContent = fmt(state.burn2, 2) + ' km/s';
+  if (state.mode === 'challenge'){
+    $('statDv1').textContent = fmt(state.burn1, 2) + ' km/s';
+    $('statDv2').textContent = fmt(state.burn2, 2) + ' km/s';
+    $('statDvTotal').textContent = fmt(state.burn1 + state.burn2, 2) + ' km/s';
+  } else {
+    $('statDv1').textContent = (h.dv1 >= 0 ? '+' : '') + fmt(h.dv1, 2) + ' km/s';
+    $('statDv2').textContent = (h.dv2 >= 0 ? '+' : '') + fmt(h.dv2, 2) + ' km/s';
+    $('statDvTotal').textContent = fmt(h.dvTotal, 2) + ' km/s';
+  }
+  $('statTime').textContent = h.transferTimeH < 2 ? fmt(h.transferTimeH * 60, 0) + ' 分鐘' : fmt(h.transferTimeH, 2) + ' 小時';
+  $('statV1').textContent = fmt(h.vCirc1, 2) + ' km/s';
+  $('statV2').textContent = fmt(h.vCirc2, 2) + ' km/s';
+  $('modeFree').classList.toggle('active', state.mode === 'free');
+  $('modeChallenge').classList.toggle('active', state.mode === 'challenge');
+  $('freePanel').hidden = state.mode !== 'free';
+  $('challengePanel').hidden = state.mode !== 'challenge';
+  $('pauseBtn').textContent = state.playing ? '⏸ 暫停' : '▶ 繼續';
+  $('speedBtn').textContent = '速度 ×' + state.speed;
+  /* 重力助推 */
+  var res = gravityAssist(state.assist);
+  $('vinfOut').textContent = fmt(state.assist.vinf, 1) + ' km/s';
+  $('periOut').textContent = state.assist.periapsisKm.toLocaleString('en-US') + ' km';
+  $('alignOut').textContent = fmt(state.assist.alignment, 2);
+  $('statBend').textContent = fmt(res.bendDeg, 1) + '°';
+  $('statAssistDv').textContent = (res.dvHelio >= 0 ? '+' : '') + fmt(res.dvHelio, 2) + ' km/s';
+  drawViz(); drawAssist();
+}
+
+function newMission(rng){
+  rng = rng || Math.random;
+  var starts = [350, 400, 550, 800];
+  var targets = [2000, 8000, 12000, 20200, 35786];
+  var startAlt = starts[Math.floor(rng() * starts.length)];
+  var targetAlt = targets[Math.floor(rng() * targets.length)];
+  var optimal = hohmann(R_EARTH + startAlt, R_EARTH + targetAlt);
+  var budget = Math.round(optimal.dvTotal * 1.12 * 100) / 100;
+  state.mission = {startAlt: startAlt, targetAlt: targetAlt, budget: budget, optimal: optimal};
+  state.burn1 = 0; state.burn2 = 0; state.hintUsed = false; state.lastScore = null;
+  state.progress = 0; state.playing = false;
+  $('missionBox').innerHTML = '🎯 任務：從 <b>' + startAlt.toLocaleString('en-US') + ' km</b> 圓軌道前往 <b>' +
+    targetAlt.toLocaleString('en-US') + ' km</b> 圓軌道。<br>Δv 預算：<b>' + fmt(budget, 2) + ' km/s</b>（理論最佳約 ' +
+    fmt(optimal.dvTotal, 2) + ' km/s）。配好兩次點火後按「執行轉移」。';
+  $('scoreBox').textContent = '配好兩次點火後按「執行轉移」，飛船抵達遠地點圓化後結算分數。';
+  syncControls(); render();
+  return state.mission;
+}
+function finishChallenge(){
+  if (state.mode !== 'challenge' || !state.mission) return null;
+  var rr = currentRadii();
+  var out = burnOutcome(rr.r1, state.burn1, state.burn2);
+  var res = scoreAttempt({
+    targetR: rr.r2, rPeriFinal: out.rPeriFinal, rApoFinal: out.rApoFinal,
+    dvUsed: state.burn1 + state.burn2, budget: state.mission.budget,
+    escape: !!out.escape, hintUsed: state.hintUsed
+  });
+  state.lastScore = res;
+  var detail = out.escape ? '飛船速度超過逃逸速度，離開地球了。' :
+    '最終軌道：近地點高度 ' + Math.round(out.rPeriFinal - R_EARTH).toLocaleString('en-US') +
+    ' km、遠地點高度 ' + Math.round(out.rApoFinal - R_EARTH).toLocaleString('en-US') +
+    ' km（目標 ' + state.mission.targetAlt.toLocaleString('en-US') + ' km 圓軌道），用掉 Δv ' +
+    fmt(state.burn1 + state.burn2, 2) + ' / 預算 ' + fmt(state.mission.budget, 2) + ' km/s。';
+  $('scoreBox').innerHTML = '<b>得分 ' + res.score + ' / 1000</b> · ' + res.grade + '<br>' + detail;
+  return res;
+}
+
+function syncControls(){
+  $('startAltRange').value = state.startAlt;
+  $('targetAltRange').value = state.targetAlt;
+  $('burn1Range').value = state.burn1;
+  $('burn2Range').value = state.burn2;
+  $('vinfRange').value = state.assist.vinf;
+  $('periRange').value = state.assist.periapsisKm;
+  $('alignRange').value = state.assist.alignment;
+}
+
+ORBIT_PRESETS.forEach(function(pr){
+  var b = document.createElement('button');
+  b.type = 'button'; b.textContent = pr.label;
+  b.addEventListener('click', function(){
+    state.startAlt = pr.startAlt; state.targetAlt = pr.targetAlt;
+    state.progress = 0; syncControls(); render();
+  });
+  $('orbitPresets').appendChild(b);
+});
+$('startAltRange').addEventListener('input', function(e){ state.startAlt = parseFloat(e.target.value); state.progress = 0; render(); });
+$('targetAltRange').addEventListener('input', function(e){ state.targetAlt = parseFloat(e.target.value); state.progress = 0; render(); });
+$('burn1Range').addEventListener('input', function(e){ state.burn1 = parseFloat(e.target.value); state.progress = 0; render(); });
+$('burn2Range').addEventListener('input', function(e){ state.burn2 = parseFloat(e.target.value); render(); });
+$('vinfRange').addEventListener('input', function(e){ state.assist.vinf = parseFloat(e.target.value); render(); });
+$('periRange').addEventListener('input', function(e){ state.assist.periapsisKm = parseFloat(e.target.value); render(); });
+$('alignRange').addEventListener('input', function(e){ state.assist.alignment = parseFloat(e.target.value); render(); });
+$('modeFree').addEventListener('click', function(){ state.mode = 'free'; state.progress = 0; state.playing = false; render(); });
+$('modeChallenge').addEventListener('click', function(){
+  state.mode = 'challenge';
+  if (!state.mission) newMission(); else render();
+});
+$('newMissionBtn').addEventListener('click', function(){ newMission(); });
+$('hintBtn').addEventListener('click', function(){
+  if (!state.mission) return;
+  state.hintUsed = true;
+  state.burn1 = Math.round(state.mission.optimal.dv1 * 100) / 100;
+  state.burn2 = Math.round(state.mission.optimal.dv2 * 100) / 100;
+  state.progress = 0; syncControls(); render();
+  $('scoreBox').textContent = '💡 已填入理論最佳點火（總分 ×0.7）。按「執行轉移」看結果，或微調後再試。';
+});
+$('launchBtn').addEventListener('click', function(){
+  if (state.progress >= 1) state.progress = 0;
+  state.playing = true; render();
+});
+$('pauseBtn').addEventListener('click', function(){ state.playing = !state.playing; render(); });
+$('speedBtn').addEventListener('click', function(){
+  state.speed = state.speed >= 8 ? 1 : state.speed * 2; render();
+});
+$('resetBtn').addEventListener('click', function(){ state.progress = 0; state.playing = false; render(); });
+
+syncControls(); render();
+
+var lastTs = null;
+function tick(ts){
+  var dirty = false;
+  if (state.playing && state.progress < 1){
+    if (lastTs !== null){
+      state.progress = Math.min(1, state.progress + (ts - lastTs) / 1000 * 0.08 * state.speed);
+      dirty = true;
+      if (state.progress >= 1){
+        state.playing = false;
+        if (state.mode === 'challenge') finishChallenge();
+      }
+    }
+    lastTs = ts;
+  } else lastTs = null;
+  state.assistT = (state.assistT + 0.0016) % 1;
+  if (dirty) render(); else drawAssist();
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
+}
+if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
+
+window.__app = {
+  circularVelocity: circularVelocity,
+  visViva: visViva,
+  orbitalPeriodH: orbitalPeriodH,
+  hohmann: hohmann,
+  burnOutcome: burnOutcome,
+  scoreAttempt: scoreAttempt,
+  gravityAssist: gravityAssist,
+  transferPosition: transferPosition,
+  newMission: newMission,
+  finishChallenge: finishChallenge,
+  presets: ORBIT_PRESETS,
+  constants: {MU: MU, R_EARTH: R_EARTH, MU_JUPITER: MU_JUPITER},
+  setState: function(patch){ Object.assign(state, patch); syncControls(); render(); },
+  state: function(){
+    var rr = currentRadii();
+    return Object.assign({}, state, {r1: rr.r1, r2: rr.r2, hohmann: hohmann(rr.r1, rr.r2)});
+  }
+};
+</script>
+</body>
+</html>
